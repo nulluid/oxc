@@ -1177,7 +1177,8 @@ impl<'a> VariableMerger<'a, '_> {
     fn declare_hosts(&self, scope_id: ScopeId, body: &mut FunctionBody<'a>) {
         let hosts = &self.plan.declared_at_start;
         let start = hosts.partition_point(|&(other, _)| other < scope_id);
-        let hosts = hosts[start..].iter().take_while(|&&(other, _)| other == scope_id);
+        let end = start + hosts[start..].partition_point(|&(other, _)| other == scope_id);
+        let hosts = hosts[start..end].iter();
         let span = body.span;
         let declarators = hosts.map(|&(_, symbol_id)| {
             let id = BindingPattern::new_binding_identifier_with_symbol_id(
