@@ -228,6 +228,15 @@ fn many_variables() {
 }
 
 #[test]
+fn look_again_after_a_fold() {
+    // Without the `switch`, the first value of `x` is never read. Folding it removes no reference.
+    test_smallest(
+        "export function f(a) { let x; x = g(a); switch (1) { case 0: use(0); case 1: x = use() } return [x, x] }",
+        "export function f(a) { return g(a), a = use(), [a, a] }",
+    );
+}
+
+#[test]
 fn keep_assignments_that_throw() {
     // `const` stays if there is an assignment to it.
     test_same_smallest("export function f(a) { use(a); const b = g(); use(b, b), b = 5 }");

@@ -763,7 +763,7 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     pub fn replace_expression(&mut self, slot: &mut Expression<'a>, new: Expression<'a>) {
         self.dropped_subtree_collector().visit_expression(slot);
         *slot = new;
-        self.state.record_ast_change();
+        self.record_removed_node();
     }
 
     /// Replace an expression slot with a value built from the owned old expression.
@@ -779,7 +779,7 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     ) {
         let ctx = &mut *self;
         slot.replace_with(|old| replacer(old, ctx));
-        self.state.record_ast_change();
+        self.record_removed_node();
     }
 
     /// Replace a statement slot. Marks the pass as having mutated the AST.
@@ -792,7 +792,7 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     pub fn replace_statement(&mut self, slot: &mut Statement<'a>, new: Statement<'a>) {
         self.dropped_subtree_collector().visit_statement(slot);
         *slot = new;
-        self.state.record_ast_change();
+        self.record_removed_node();
     }
 
     pub fn replace_callee(&mut self, slot: &mut Expression<'a>, new: Expression<'a>) {
@@ -837,7 +837,7 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     ) {
         let ctx = &mut *self;
         slot.replace_with(|old| replacer(old, ctx));
-        self.state.record_ast_change();
+        self.record_removed_node();
     }
 
     /// Replace an assignment-target-property slot. Marks the pass as having mutated the AST.
@@ -850,7 +850,7 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     ) {
         self.dropped_subtree_collector().visit_assignment_target_property(slot);
         *slot = new;
-        self.state.record_ast_change();
+        self.record_removed_node();
     }
 
     /// Replace a property-key slot. Marks the pass as having mutated the AST.
@@ -859,7 +859,7 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     pub fn replace_property_key(&mut self, slot: &mut PropertyKey<'a>, new: PropertyKey<'a>) {
         self.dropped_subtree_collector().visit_property_key(slot);
         *slot = new;
-        self.state.record_ast_change();
+        self.record_removed_node();
     }
 
     /// Replace a `for-in` / `for-of` statement's `left` slot. Same contract
@@ -873,7 +873,16 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     ) {
         self.dropped_subtree_collector().visit_for_statement_left(slot);
         *slot = new;
-        self.state.record_ast_change();
+        self.record_removed_node();
+    }
+
+    /// Record an AST change that replaced or dropped a node. Unlike a change in place, that can
+    /// close a way through the function without removing a reference: `if (1) a = 2;` becomes
+    /// `a = 2;`. A variable can then be needed for less long, so `reuse_variables` looks at the
+    /// function again.
+    fn record_removed_node(&mut self) {
+        self.state.record_settled_ast_change();
+        self.revisit_function_around(self.state.body_frames.last().scope_id);
     }
 
     /// Mark the pass as having mutated the AST in place (operand swap, in-place
@@ -902,7 +911,7 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn drop_expression(&mut self, expr: &Expression<'a>) {
         self.dropped_subtree_collector().visit_expression(expr);
-        self.state.record_ast_change();
+        self.record_removed_node();
     }
 
     /// Mark a statement subtree as about to be dropped. Same contract as
@@ -911,7 +920,7 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn drop_statement(&mut self, stmt: &Statement<'a>) {
         self.dropped_subtree_collector().visit_statement(stmt);
-        self.state.record_ast_change();
+        self.record_removed_node();
     }
 
     /// Mark an object property subtree as about to be dropped. Same contract as
@@ -920,7 +929,7 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn drop_object_property(&mut self, property: &ObjectPropertyKind<'a>) {
         self.dropped_subtree_collector().visit_object_property_kind(property);
-        self.state.record_ast_change();
+        self.record_removed_node();
     }
 
     /// Mark a class element subtree as about to be dropped. Same contract as
@@ -929,7 +938,7 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn drop_class_element(&mut self, element: &ClassElement<'a>) {
         self.dropped_subtree_collector().visit_class_element(element);
-        self.state.record_ast_change();
+        self.record_removed_node();
     }
 
     /// Mark a variable declarator as about to be dropped. Walks the whole
@@ -961,6 +970,6 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn drop_switch_case(&mut self, switch_case: &SwitchCase<'a>) {
         self.dropped_subtree_collector().visit_switch_case(switch_case);
-        self.state.record_ast_change();
+        self.record_removed_node();
     }
 }
