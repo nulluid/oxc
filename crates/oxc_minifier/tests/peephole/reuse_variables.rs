@@ -138,6 +138,44 @@ fn loops() {
 }
 
 #[test]
+fn loop_heads() {
+    // A `var` in the head of a `for` loop is in scope everywhere, so later variables can use it.
+    test_smallest(
+        "export function f() { for (var i = g(); i < 3; i++) use(i); let b = h(); use(b, b) }",
+        "export function f() { for (var i = g(); i < 3; i++) use(i); i = h(), use(i, i) }",
+    );
+    test_smallest(
+        "export function f() { for (var i = g(), n = h(); i < n; i++) use(i); let b = h(); use(b, b); let c = h(); use(c, c, b) }",
+        "export function f() { for (var i = g(), n = h(); i < n; i++) use(i); i = h(), use(i, i), n = h(), use(n, n, i) }",
+    );
+    test_smallest(
+        "export function f() { try { if (x) for (var i = g(); i < 3; i++) use(i) } catch { let b = h(); use(b, b) } }",
+        "export function f() { try { if (x) for (var i = g(); i < 3; i++) use(i) } catch { i = h(), use(i, i) } }",
+    );
+    // The inner `i` would capture its name.
+    test_smallest(
+        "export function f() { if (x) { for (var i = g(); i < 3; i++) use(i); use(1) } else { let i = g(2); keep(() => i); let b = h(); use(b, b) } }",
+        "export function f() { if (x) { for (var _0 = g(); _0 < 3; _0++) use(_0); use(1) } else { let i = g(2); keep(() => i), _0 = h(), use(_0, _0) } }",
+    );
+    // `i` is needed after the loop, or in its next iteration.
+    test_same_smallest(
+        "export function f() { for (var i = g(); i < 3; i++) use(i); let b = h(); return use(b, b), i }",
+    );
+    test_same_smallest(
+        "export function f() { for (var i = g(); i < 3; i++) { let b = h(); use(b, b) } }",
+    );
+    test_same_smallest(
+        "export function f() { for (;;) { let b = h(i); if (use(b, b)) break; for (var i = g(); i < 3; i++) use(i) } }",
+    );
+    // The head keeps its declaration, so it can't use another variable itself.
+    test_same_smallest("export function f(a) { use(a); for (var i = 0; i < 3; i++) use(i) }");
+    // A `let` is only in scope in the loop.
+    test_same_smallest(
+        "export function f() { for (let i = g(); i < 3; i++) use(i); let b = h(); use(b, b) }",
+    );
+}
+
+#[test]
 fn labels() {
     test_same_smallest(
         "export function f(a) { x: { let b = g(); if (use(b, b)) break x; return b } return a }",

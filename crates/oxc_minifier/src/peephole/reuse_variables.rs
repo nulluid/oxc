@@ -443,6 +443,8 @@ struct Liveness<'a, 'b> {
     /// Those that are not declared directly in the function body, which are not in scope everywhere
     /// after that.
     nested: VariableSet,
+    /// Those that a `var` in the head of a `for` loop declares. They keep their declaration.
+    loop_heads: VariableSet,
     buffers: &'b mut LivenessBuffers<'a>,
     /// Variables used by syntax that is not modelled here, and the ones that rely on starting out
     /// as `undefined`.
@@ -478,6 +480,7 @@ impl<'a, 'b> Liveness<'a, 'b> {
             params: 0,
             declared: 0,
             nested: 0,
+            loop_heads: 0,
             buffers,
             excluded: 0,
             labels: vec![],
@@ -523,7 +526,7 @@ impl<'a, 'b> Liveness<'a, 'b> {
         }
     }
 
-    /// Leave variables alone that are declared by a pattern or a loop.
+    /// Leave variables alone that are declared by a pattern or a loop, except in the head of `for`.
     fn exclude_undeclared(&mut self) {
         self.excluded |= self.all_variables & !(self.declared | self.params);
     }
@@ -539,13 +542,14 @@ impl<'a, 'b> Liveness<'a, 'b> {
         self.excluded |= live_at_start & !params;
 
         let nested = self.nested;
+        let hosts = params | self.loop_heads;
         let LivenessBuffers { copies, groups, declared, interferes, .. } = self.buffers;
         groups.clear();
         declared[params.count_ones() as usize..].reverse();
         for &index in declared.iter().filter(|&&index| self.excluded & bit(index) == 0) {
-            // Parameters can't be merged with each other.
+            // Parameters can't be merged with each other, and a loop head stays a declaration.
             let fits = |group: &VariableGroup| {
-                group.members & interferes[index] == 0 && params & bit(index) == 0
+                group.members & interferes[index] == 0 && hosts & bit(index) == 0
             };
             let copied = copies.iter().find_map(|&(a, b)| {
                 let other = match index {
@@ -699,7 +703,16 @@ impl<'a, 'b> Liveness<'a, 'b> {
                 });
                 match &stmt.init {
                     Some(ForStatementInit::VariableDeclaration(declaration)) => {
-                        self.visit_variable_declaration(declaration, head)
+                        let live = self.visit_variable_declaration(declaration, head);
+                        // The traversal joins the `var` declarations in front of a loop into its
+                        // head. They are in scope in the whole function, so later variables can
+                        // use them.
+                        if declaration.kind.is_var() {
+                            let declared = self.declared;
+                            self.declare(declaration, false);
+                            self.loop_heads |= self.declared & !declared;
+                        }
+                        live
                     }
                     init => self
                         .visit_optional(init.as_ref().map(ForStatementInit::to_expression), head),
