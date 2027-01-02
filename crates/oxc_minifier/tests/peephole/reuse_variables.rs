@@ -113,6 +113,11 @@ fn keep_variables_that_are_needed_at_the_same_time() {
     // `b += a` doesn't make them equal.
     test_same_smallest("export function f(a) { let b = g(); return use(b += a), a }");
     test_same_smallest("export function f(a) { let b = g(); return use(b ??= a), a }");
+    // `c` and `x` move in front of `p`, which is still needed when they are assigned.
+    test_smallest(
+        "export function f() { let p = g(); if (p) { let c = 0; try { c = g() } catch { c = 1 } let x = h(); use(x, x, c); let y = h(); use(y, y, c, p) } }",
+        "export function f() { let c, x, p = g(); if (p) { try { c = g() } catch { c = 1 } x = h(), use(x, x, c), x = h(), use(x, x, c, p) } }",
+    );
 }
 
 #[test]

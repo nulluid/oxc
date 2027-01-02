@@ -479,7 +479,8 @@ struct LivenessBuffers<'a> {
     /// The indices of the parameters, and then of the other variables from the last declared one to
     /// the first.
     declared: Vec<usize>,
-    /// The variables that each variable can't share a binding with.
+    /// The variables that each variable can't share a binding with. Until the variables are grouped,
+    /// a pair is only recorded for the one that is assigned.
     interferes: Vec<VariableSet>,
     /// The targets of assignments whose value is never read, and their variables.
     dead_assignments: FxHashMap<ReferenceId, usize>,
@@ -606,6 +607,12 @@ impl<'a, 'b> Liveness<'a, 'b> {
         let hosts = params | self.loop_heads;
         let LivenessBuffers { copies, groups, declared, interferes, .. } = self.buffers;
         groups.clear();
+        // Record each pair for both of its variables.
+        for index in 0..interferes.len() {
+            for other in indices(interferes[index]) {
+                interferes[other] |= bit(index);
+            }
+        }
         declared[params.count_ones() as usize..].reverse();
         for &index in declared.iter().filter(|&&index| self.excluded & bit(index) == 0) {
             // Parameters can't be merged with each other, and a loop head stays a declaration.
@@ -658,9 +665,6 @@ impl<'a, 'b> Liveness<'a, 'b> {
             self.buffers.copies.push((index, value));
         }
         self.buffers.interferes[index] |= others;
-        for other in indices(others) {
-            self.buffers.interferes[other] |= own;
-        }
         live & !own | self.live_after_throw & own
     }
 
