@@ -105,6 +105,8 @@ impl<'a> Revisit<'a> {
             let scope_id = scoping.symbol_scope_id(SymbolId::from_usize(index));
             self.mark_changed(function_around(scoping, scope_id));
         }
+        // The program is not a function, so its variables are never reused.
+        self.changed_since_reuse.unset_bit(scoping.root_scope_id().index());
         let functions: Vec<_> = self
             .changed_since_reuse
             .ones()
