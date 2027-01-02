@@ -1306,6 +1306,53 @@ fn dce_keeps_implicitly_observable_bindings() {
 }
 
 #[test]
+fn dce_keeps_property_writes_to_objects_still_read() {
+    let options = CompressOptions {
+        treeshake: TreeShakeOptions {
+            property_write_side_effects: false,
+            ..TreeShakeOptions::default()
+        },
+        ..CompressOptions::dce()
+    };
+
+    test_with_options(
+        "export function f(o, c) { if (c) o.x = 1; return o }",
+        "export function f(o, c) { if (c) o.x = 1; return o }",
+        options.clone(),
+    );
+    test_with_options(
+        "function init(o) { o.x = 1 } export function f() { var o = {}; init(o); return o }",
+        "function init(o) { o.x = 1 } export function f() { var o = {}; init(o); return o }",
+        options.clone(),
+    );
+    test_with_options(
+        "export function f() { var o = {}; o.a = {}; o.a.b = 1 }",
+        "export function f() { var o = {}; o.a = {}; o.a.b = 1 }",
+        options.clone(),
+    );
+    for source in [
+        "export function f(o, c) { c && (o.x = 1); return o }",
+        "export function f(o, c) { c || (o.x = 1); return o }",
+        "export function f(o, p, c) { c ? o.x = 1 : p.x = 1; return [o, p] }",
+        "export function f() { var o = {}; o.n = 1; o.n += 1 }",
+        "export function f() { var o = {}; function set() { o.x = 1 } return set(), eval('o.x') }",
+    ] {
+        test_with_options(source, source, options.clone());
+    }
+    test_with_options(
+        "export function f() { var o = {}; { o.x = 1 } return eval('o.x') }",
+        "export function f() { var o = {}; o.x = 1; return eval('o.x') }",
+        options.clone(),
+    );
+    // A write to a local object that nothing reads is still dropped.
+    test_with_options(
+        "export function f() { var o = {}; o.x = 1; o.y = 2 }",
+        "export function f() {}",
+        options,
+    );
+}
+
+#[test]
 fn dce_inline_template_literal_does_not_create_octal_escape() {
     // https://github.com/rolldown/rolldown/issues/10661
     test(

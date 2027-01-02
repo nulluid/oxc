@@ -78,8 +78,10 @@ impl<'a> MayHaveSideEffectsContext<'a> for TraverseCtx<'a, MinifierState<'a>> {
         self.options().treeshake.property_read_side_effects
     }
 
+    // Callers delete what is side-effect free, so a write always counts here.
+    // `remove_unused_member_assignment` applies the opt-in once the object is unused.
     fn property_write_side_effects(&self) -> bool {
-        self.options().treeshake.property_write_side_effects
+        true
     }
 
     fn unknown_global_side_effects(&self) -> bool {

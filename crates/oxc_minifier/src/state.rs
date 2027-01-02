@@ -218,8 +218,8 @@ impl<'a> MinifierState<'a> {
     /// hazardous-member state and the shared drop predicate reads possible
     /// prototype mutation. In tree-shake-only mode the default path is disabled
     /// and only the `property_write_side_effects: false` opt-in drop reads the
-    /// prototype state, so with the knob left on nothing reads the effects and
-    /// seeding is skipped.
+    /// effects, so with the knob left on nothing reads them and seeding is
+    /// skipped.
     pub(crate) fn should_track_member_write_effects(&self) -> bool {
         !self.is_tree_shake_only() || !self.options().treeshake.property_write_side_effects
     }

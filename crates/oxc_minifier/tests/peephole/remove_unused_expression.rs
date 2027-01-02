@@ -1094,6 +1094,47 @@ fn test_property_write_side_effects() {
         &options,
     );
 
+    // Same for a write nested in an expression, or made by a called function.
+    test_options(
+        "export function f(o, c) { c && (o.x = 1); return o }",
+        "export function f(o, c) { return c && (o.x = 1), o }",
+        &options,
+    );
+    test_options(
+        "export function f(o, c) { if (c) o.x = 1; return o }",
+        "export function f(o, c) { return c && (o.x = 1), o }",
+        &options,
+    );
+    test_options(
+        "export function f(o, p, c) { c ? o.x = 1 : p.x = 1; return o }",
+        "export function f(o, p, c) { return c ? o.x = 1 : p.x = 1, o }",
+        &options,
+    );
+    test_options(
+        "function init(o) { o.x = 1 } export function f() { var o = {}; init(o); return o }",
+        "export function f() { var o = {}; return function(o) { o.x = 1 }(o), o }",
+        &options,
+    );
+    test_options(
+        "var ns = {}; (function(a) { function g() {} a.x = g })(ns); export function f() { return ns.x }",
+        "var ns = {}; ns.x = function() {}; export function f() { return ns.x }",
+        &options,
+    );
+    // A nested write to an unused local is still dropped.
+    test_options(
+        "export function f(c) { var o = {}; c && (o.x = 1); if (c) o.y = 2 }",
+        "export function f(c) {}",
+        &options,
+    );
+
+    // A chained write reads the intermediate object, so the write that stores it stays.
+    test_same_options("export function f() { var o = {}; o.a = {}, o.a.b = 1 }", &options);
+    // Direct eval can read the object.
+    test_same_options(
+        "export function f(c) { var o = {}; return c && (o.x = 1), eval('o.x') }",
+        &options,
+    );
+
     // Assignment RHS with side effects: the RHS is hoisted, the write dropped
     // (same as the default path — see
     // `test_drop_write_only_property_assignments_by_default`).
@@ -1397,6 +1438,14 @@ fn test_drop_write_only_property_assignments_by_default() {
     test_smallest(
         "export function f() { var o = {}; o.x = 1; eval(''); }",
         "export function f() { var o = {}; o.x = 1, eval(''); }",
+    );
+    // ...including a write made in a nested block or function.
+    test_smallest(
+        "export function f() { var o = {}; { let a = g(); o.x = a } return eval('o.x') }",
+        "export function f() { var o = {}; return o.x = g(), eval('o.x') }",
+    );
+    test_same_smallest(
+        "export function f() { var o = {}; function set() { o.x = 1 } return set(), eval('o.x') }",
     );
     // --- Kind-aware key denylist ---
     // A write that would throw a strict-mode `TypeError`, or observably coerce,

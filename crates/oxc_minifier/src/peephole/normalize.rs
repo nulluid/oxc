@@ -547,14 +547,6 @@ impl<'a> Normalize {
         is_read_modify: bool,
         ctx: &mut TraverseCtx<'a>,
     ) {
-        // In tree-shake-only mode only possible prototype mutation has a live
-        // consumer (the opt-in drop); the default hazard reader is full-minify
-        // only.
-        // Skip hazard-only work (safe-key read-modify ops, chained writes,
-        // chained deletes) before walking the chain.
-        if ctx.is_tree_shake_only() && !key_is_unsafe {
-            return;
-        }
         let effect = if key_is_unsafe {
             MemberWriteEffect::MayMutatePrototype
         } else {

@@ -3,6 +3,7 @@ use std::{iter, mem};
 use crate::{
     CompressOptionsUnused, TraverseCtx,
     generated::ancestor::Ancestor,
+    symbol_metadata::MemberWriteEffect,
     symbol_value::{FreshValueKind, ValueOrigin},
 };
 use oxc_allocator::{ArenaVec, TakeIn};
@@ -121,10 +122,7 @@ impl<'a> PeepholeOptimizations {
         // `is_cjs_module_exports_hint` in `fold_constants/logical.rs`. esbuild emits
         // this shape on Node platform as a `cjs-module-lexer` hint
         // (https://github.com/evanw/esbuild/blob/v0.28.0/internal/linker/linker.go#L5127-L5138).
-        // Without this guard, callers that disable
-        // `treeshake.property_write_side_effects` (e.g. rolldown / vite)
-        // reach the `!may_have_side_effects` branch below and silently drop
-        // the hint.
+        // Keep the dead statement so the hint survives.
         if let Expression::LogicalExpression(logical_expr) = e
             && is_cjs_module_exports_hint(&logical_expr.right)
         {
@@ -812,8 +810,9 @@ impl<'a> PeepholeOptimizations {
     /// whose root object is an unused local binding.
     ///
     /// Two paths:
-    /// - Opt-in (`property_write_side_effects: false`): the whole assignment is
-    ///   side-effect free, so `is_member_assign_to_unused_binding` alone decides.
+    /// - Opt-in (`property_write_side_effects: false`): a plain `=` write with a
+    ///   pure key and RHS is free unless the symbol carries a member-write
+    ///   hazard, so `is_member_assign_to_unused_binding` decides.
     /// - Default: property writes count as side effects in general, but a plain
     ///   `=` write to a safe single-level member of a provably-unused fresh
     ///   local is unobservable (terser parity) — unless the symbol carries a
@@ -830,18 +829,28 @@ impl<'a> PeepholeOptimizations {
             return false;
         };
 
-        if !assign_expr.may_have_side_effects(ctx) {
+        // Eval in the binding's scope also reads writes made in nested scopes.
+        let scope_id = ctx.scoping().symbol_scope_id(symbol_id);
+        if ctx.scoping().scope_flags(scope_id).contains_direct_eval() {
+            return false;
+        }
+
+        if !ctx.options().treeshake.property_write_side_effects
+            && assign_expr.operator == AssignmentOperator::Assign
+            && !assign_expr.right.may_have_side_effects(ctx)
+            && !matches!(&assign_expr.left, AssignmentTarget::ComputedMemberExpression(m)
+                if m.expression.may_have_side_effects(ctx))
+            // `o.a = {}; o.a.b = 1` throws without the first write.
+            && ctx.state.symbols.member_write_effect(symbol_id) != MemberWriteEffect::Hazard
+        {
             // Opt-in path (`property_write_side_effects: false`) — with a pure
-            // RHS the whole assignment is free; only the binding check remains.
+            // key and RHS the whole assignment is free; only the binding check remains.
             return Self::is_member_assign_to_unused_binding(symbol_id, ctx);
         }
 
         // Default path. Full-minify only: in tree-shake-only mode rolldown owns
         // `property_write_side_effects` as its opt-in knob.
         if ctx.is_tree_shake_only() {
-            return false;
-        }
-        if ctx.current_scope_flags().contains_direct_eval() {
             return false;
         }
         // Compound / logical assignments READ the property (getters, coercion).
