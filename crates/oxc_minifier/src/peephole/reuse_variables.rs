@@ -327,6 +327,17 @@ impl<'a> MergePlanner<'a, '_> {
 
         let mut liveness = Liveness::new(&self.indices, &mut self.buffers, self.ctx);
         liveness.declare_parameters(params);
+        // Parameters are not merged with each other, so only an assignment could go away.
+        let symbols = &self.ctx.state.symbols;
+        let is_written = |&symbol_id: &SymbolId| symbols.usage(symbol_id).has_writes();
+        if liveness.params == liveness.all_variables
+            && !liveness.buffers.variables.iter().any(is_written)
+        {
+            for &symbol_id in &self.buffers.variables {
+                self.indices[symbol_id] = NO_INDEX;
+            }
+            return;
+        }
         let live_at_start = liveness.visit_list(&body.statements, false, 0);
         liveness.exclude_undeclared();
         let dead_before = self.plan.dead_assignments.len();
