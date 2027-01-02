@@ -309,6 +309,39 @@ fn look_again_after_a_fold() {
 }
 
 #[test]
+fn look_again_after_a_merge() {
+    // Without the assignment to `a`, `c` can have its binding.
+    test_smallest(
+        "export function f(a) { use(a); let c = g(); a = h(); return [c, c] }",
+        "export function f(a) { return use(a), a = g(), h(), [a, a] }",
+    );
+    // The initializer of `c` becomes an assignment that is never read.
+    test_smallest(
+        "export function f(a) { let b = g(a); use(b, b); let c = 0; try { c = h() } catch { c = 1 } return [c, c] }",
+        "export function f(a) { a = g(a), use(a, a); try { a = h() } catch { a = 1 } return [a, a] }",
+    );
+    // Without the copy to `x`, `a` no longer differs from `b` while both are needed.
+    test_smallest(
+        "export function f(p) { let b = g(p); let x = b; let a = b; use(x, a); use(x, a); b = h(); return [b, b] }",
+        "export function f(p) { return p = g(p), use(p, p), use(p, p), p = h(), [p, p] }",
+    );
+    // A variable that moves to the start only because another one does can have such an initializer too.
+    test_smallest(
+        "export function f(a) { if (a) { let c = 0; try { c = g() } catch { c = 1 } let x = h(); use(x, x, c); let y = h(); use(y, y, c) } use(a) }",
+        "export function f(a) { let c, x; if (a) { try { c = g() } catch { c = 1 } x = h(), use(x, x, c), x = h(), use(x, x, c) } use(a) }",
+    );
+    // The first merge makes room for the variables after the first 128.
+    let declarations = (0..140).map(|i| format!("let v{i} = g(); use(v{i}, v{i});"));
+    test_smallest(
+        &format!("export function f() {{ {} }}", declarations.collect::<String>()),
+        &format!(
+            "export function f() {{ let v0 = g(); use(v0, v0){} }}",
+            ", v0 = g(), use(v0, v0)".repeat(139)
+        ),
+    );
+}
+
+#[test]
 fn keep_assignments_that_throw() {
     // `const` stays if there is an assignment to it.
     test_same_smallest("export function f(a) { use(a); const b = g(); use(b, b), b = 5 }");

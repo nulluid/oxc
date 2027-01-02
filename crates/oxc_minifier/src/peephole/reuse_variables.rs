@@ -125,8 +125,8 @@ pub fn reuse_variables<'a>(program: &mut Program<'a>, ctx: &mut TraverseCtx<'a>)
         }
     }
     let scope_id = ctx.current_scope_id();
-    let filter =
-        FunctionFilter::new(plan.functions.iter().copied(), ctx.scoping(), ctx.allocator());
+    let functions = plan.functions.iter().map(|&(scope_id, _)| scope_id);
+    let filter = FunctionFilter::new(functions, ctx.scoping(), ctx.allocator());
     let mut changed = BitSet::new_in(ctx.scoping().symbols_len(), ctx.allocator());
     for symbol_id in plan.hosts.keys().chain(&plan.renamed) {
         changed.set_bit(symbol_id.index());
@@ -136,10 +136,11 @@ pub fn reuse_variables<'a>(program: &mut Program<'a>, ctx: &mut TraverseCtx<'a>)
         merger.visit_statement(&mut program.body[index]);
     }
     ctx.set_current_scope_id(scope_id);
-    for &scope_id in &plan.functions {
+    for &(scope_id, is_unsettled) in &plan.functions {
         ctx.state.revisit.revisit(scope_id);
-        // An assignment to the shared variable can turn out to be unused.
-        ctx.state.revisit.mark_changed(scope_id);
+        if is_unsettled {
+            ctx.state.revisit.mark_changed(scope_id);
+        }
     }
     true
 }
@@ -150,8 +151,8 @@ struct MergePlan {
     /// For each variable that loses its declaration, the one that it uses from now on. This is the
     /// variable itself if it is in `declared_at_start`.
     hosts: FxHashMap<SymbolId, SymbolId>,
-    /// The functions that change.
-    functions: Vec<ScopeId>,
+    /// The functions that change, and whether another analysis can find more in them.
+    functions: Vec<(ScopeId, bool)>,
     /// The statements of the program that contain them, by index and in order.
     statements: Vec<usize>,
     /// The functions that declare hosts at their start, once for each host.
@@ -322,6 +323,7 @@ impl<'a> MergePlanner<'a, '_> {
                 variables.push(symbol_id);
             }
         }
+        let is_full = variables.len() == MAX_VARIABLES;
 
         let mut liveness = Liveness::new(&self.indices, &mut self.buffers, self.ctx);
         liveness.declare_parameters(params);
@@ -333,15 +335,32 @@ impl<'a> MergePlanner<'a, '_> {
                 self.plan.dead_assignments.insert(reference_id);
             }
         }
-        let nested = liveness.nested;
+        let (nested, dead_initializers) = (liveness.nested, liveness.dead_initializers);
         liveness.group(live_at_start);
         for &symbol_id in &self.buffers.variables {
             self.indices[symbol_id] = NO_INDEX;
         }
         let bindings = LocalVariables::of_function(&self.variables.bindings, scope_id);
         self.plan.add_groups(&self.buffers, nested, bindings, scope_id, self.ctx);
-        if !self.buffers.groups.is_empty() || self.plan.dead_assignments.len() > dead_before {
-            self.plan.functions.push(scope_id);
+        let has_dead_assignment = self.plan.dead_assignments.len() > dead_before;
+        if !self.buffers.groups.is_empty() || has_dead_assignment {
+            // Another analysis finds more if an assignment that kept two variables apart is gone,
+            // if an initializer that is never read became an assignment, if a copy between two
+            // merged variables is gone, or if a merge made room for a variable beyond
+            // `MAX_VARIABLES`.
+            let merged = |group: &VariableGroup| group.members & !(bit(group.host) & !nested);
+            let groups = &self.buffers.groups;
+            let removes_copy = self.buffers.copies.iter().any(|&(a, b)| {
+                a != b
+                    && groups
+                        .iter()
+                        .any(|group| group.members & (bit(a) | bit(b)) == bit(a) | bit(b))
+            });
+            let is_unsettled = has_dead_assignment
+                || is_full
+                || removes_copy
+                || groups.iter().any(|group| merged(group) & dead_initializers != 0);
+            self.plan.functions.push((scope_id, is_unsettled));
         }
     }
 }
@@ -477,6 +496,8 @@ struct Liveness<'a, 'b> {
     /// Variables used by syntax that is not modelled here, and the ones that rely on starting out
     /// as `undefined`.
     excluded: VariableSet,
+    /// Variables whose declaration has an initializer that is never read.
+    dead_initializers: VariableSet,
     /// Labels of the loop being entered.
     labels: Vec<Ident<'a>>,
     loop_depth: usize,
@@ -511,6 +532,7 @@ impl<'a, 'b> Liveness<'a, 'b> {
             loop_heads: 0,
             buffers,
             excluded: 0,
+            dead_initializers: 0,
             labels: vec![],
             loop_depth: 0,
             is_repeated: false,
@@ -793,6 +815,12 @@ impl<'a, 'b> Liveness<'a, 'b> {
                 }
                 return live;
             };
+            // A loop is visited again if more turns out to be live.
+            if (live | self.live_after_throw) & bit(index) == 0 {
+                self.dead_initializers |= bit(index);
+            } else {
+                self.dead_initializers &= !bit(index);
+            }
             self.visit_assignment(index, init, true, live)
         })
     }
