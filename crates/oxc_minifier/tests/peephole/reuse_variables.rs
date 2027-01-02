@@ -377,3 +377,81 @@ fn options() {
         &CompressOptions::smallest(),
     );
 }
+
+#[test]
+fn keep_comments() {
+    // A declaration next to a merged variable.
+    test_smallest(
+        "export function f(a) {
+            let x = g(a); use(x, x);
+            /*! legal */
+            let keep = h();
+            /** @type {number} */
+            let doc = h();
+            return () => keep + doc;
+        }",
+        "export function f(a) {
+            a = g(a), use(a, a);
+            /*! legal */
+            let keep = h(),
+            /** @type {number} */
+            doc = h();
+            return () => keep + doc;
+        }",
+    );
+    // A declaration that keeps its first variable.
+    test_smallest(
+        "export function f(a) {
+            /*! legal */
+            let keep = h(), x = g(a);
+            use(x, x);
+            return () => keep;
+        }",
+        "export function f(a) {
+            /*! legal */
+            let keep = h();
+            return a = g(a), use(a, a), () => keep;
+        }",
+    );
+    // A declaration that starts with a merged variable.
+    test_smallest(
+        "export function f(a) {
+            /*! legal */
+            let x = g(a), keep = h();
+            use(x, x);
+            return () => keep;
+        }",
+        "export function f(a) {
+            /*! legal */
+            a = g(a);
+            let keep = h();
+            return use(a, a), () => keep;
+        }",
+    );
+    // A comment about a merged variable doesn't move to the next one.
+    test_smallest(
+        "export function f(a) {
+            /** @type {Foo} describes x */
+            let x, keep = h();
+            x = g(a); use(x, x);
+            return () => keep;
+        }",
+        "export function f(a) {
+            let keep = h();
+            return a = g(a), use(a, a), () => keep;
+        }",
+    );
+    test_smallest(
+        "export function f(a) {
+            /*! legal */
+            let x, keep = h();
+            x = g(a); use(x, x);
+            return () => keep;
+        }",
+        "export function f(a) {
+            /*! legal */
+            let keep = h();
+            return a = g(a), use(a, a), () => keep;
+        }",
+    );
+}

@@ -1238,29 +1238,50 @@ impl<'a> VisitJsMut<'a> for VariableMerger<'a, '_> {
         }
         let mut result = ArenaVec::with_capacity_in(statements.len(), self.ctx);
         for statement in statements.take_in(self.ctx) {
-            let Statement::VariableDeclaration(mut declaration) = statement else {
-                result.push(statement);
-                continue;
+            let mut declaration = match statement {
+                Statement::VariableDeclaration(declaration)
+                    if declaration.declarations.iter().any(|d| self.is_merged(d)) =>
+                {
+                    declaration
+                }
+                _ => {
+                    result.push(statement);
+                    continue;
+                }
             };
             // Assignments split the declaration, because the initializers must keep their order.
             let mut kept = ArenaVec::new_in(self.ctx);
             let (span, kind) = (declaration.span, declaration.kind);
-            let flush = |kept: &mut ArenaVec<'a, _>, result: &mut ArenaVec<'a, _>, ctx: &_| {
+            // Comments describe the first variable, so only legal ones outlive it.
+            let (id, start) = (declaration.node_id(), result.len());
+            let keeps_first = !self.is_merged(&declaration.declarations[0]);
+            let mut original_id = keeps_first.then_some(id);
+            let flush = |kept: &mut ArenaVec<'a, _>,
+                         result: &mut ArenaVec<'a, _>,
+                         id: &mut Option<_>,
+                         ctx: &_| {
                 if !kept.is_empty() {
                     let kept = std::mem::replace(kept, ArenaVec::new_in(ctx));
-                    result.push(Statement::new_variable_declaration(span, kind, kept, false, ctx));
+                    let kept = Statement::new_variable_declaration(span, kind, kept, false, ctx);
+                    if let Some(id) = id.take() {
+                        kept.set_node_id(id);
+                    }
+                    result.push(kept);
                 }
             };
             for declarator in declaration.declarations.drain(..) {
                 if !self.is_merged(&declarator) {
                     kept.push(declarator);
                 } else if let Some(assignment) = self.take_assignment(declarator) {
-                    flush(&mut kept, &mut result, self.ctx);
+                    flush(&mut kept, &mut result, &mut original_id, self.ctx);
                     let span = assignment.span();
                     result.push(Statement::new_expression_statement(span, assignment, self.ctx));
                 }
             }
-            flush(&mut kept, &mut result, self.ctx);
+            flush(&mut kept, &mut result, &mut original_id, self.ctx);
+            if !keeps_first && let Some(first) = result.get(start) {
+                self.ctx.state.preserved_comments.record_effect(id, first);
+            }
         }
         *statements = result;
     }
