@@ -1,6 +1,6 @@
 use rustc_hash::FxHashSet;
 
-use oxc_allocator::{Allocator, ArenaBox, ArenaVec, BitSet};
+use oxc_allocator::{Address, Allocator, ArenaBox, ArenaVec, BitSet};
 use oxc_ast::ast::{Comment, Program, VariableDeclaration};
 use oxc_data_structures::stack::NonEmptyStack;
 use oxc_semantic::Scoping;
@@ -160,6 +160,9 @@ pub struct MinifierState<'a> {
     /// Reused statement indices for retrying declarations dirtied while the
     /// current statement list was minimized.
     pub(crate) dirty_statement_scratch: ArenaVec<'a, usize>,
+    /// The sequence that the current statement list last joined a statement to, and how many of
+    /// its expressions were looked at for a reason to visit the function again.
+    pub(crate) joined_sequence: Option<(Address, usize)>,
     pub(crate) placement_function_scopes: ArenaVec<'a, ScopeId>,
     pub(crate) placement_bindings: Option<PlacementBindings<'a>>,
 
@@ -213,6 +216,7 @@ impl<'a> MinifierState<'a> {
             reprocessing_statements: false,
             pass_changes: PassChanges::new(scoping.references_len(), allocator),
             dirty_statement_scratch: ArenaVec::new_in(&allocator),
+            joined_sequence: None,
             placement_function_scopes: ArenaVec::new_in(&allocator),
             placement_bindings: None,
             multi_use_functions: ArenaVec::new_in(&allocator),

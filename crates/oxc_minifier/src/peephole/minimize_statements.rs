@@ -2,7 +2,7 @@ use std::{iter, ops::ControlFlow};
 
 use rustc_hash::FxHashMap;
 
-use oxc_allocator::{ArenaBox, ArenaVec, BitSet, GetAllocator, ReplaceWith, TakeIn};
+use oxc_allocator::{ArenaBox, ArenaVec, BitSet, GetAddress, GetAllocator, ReplaceWith, TakeIn};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{VisitJs, VisitJsMut, walk_js};
 use oxc_ecmascript::{
@@ -108,6 +108,7 @@ impl<'a> PeepholeOptimizations {
         let dirty_since = ctx.state.pass_changes.dirty_symbols.len();
         let was_recording =
             std::mem::replace(&mut ctx.state.pass_changes.record_dirty_symbols, true);
+        let joined_sequence = ctx.state.joined_sequence.take();
         let mut new_stmts = ArenaVec::with_capacity_in(stmts.len(), ctx);
         let mut old_stmts = stmts.take_in(ctx).into_iter();
         let mut is_control_flow_dead = false;
@@ -187,8 +188,11 @@ impl<'a> PeepholeOptimizations {
             && new_stmts.len() >= 3
             && !ctx.current_scope_flags().contains_direct_eval()
         {
+            // The retry joins statements again, and it runs after this list has been rewritten.
+            ctx.state.joined_sequence = None;
             Self::join_bare_lets(&mut new_stmts, ctx);
         }
+        ctx.state.joined_sequence = joined_sequence;
         *stmts = new_stmts;
     }
 
@@ -563,9 +567,24 @@ impl<'a> PeepholeOptimizations {
             return;
         }
         // The next pass can collapse an assignment to a local into the rest of the sequence, or move
-        // the value of a declaration into it.
-        if Self::can_be_collapsed(&a)
-            || Self::expression_contains_super_call(&a)
+        // the value of a declaration into it. A run of statements ends up in one sequence. The
+        // statement before this one looked at all of it but what it added, and asked for the
+        // visit if it found something, so only the rest is left to look at.
+        let (joined, checked) = match &a {
+            Expression::SequenceExpression(sequence) => (
+                sequence.expressions.as_slice(),
+                match ctx.state.joined_sequence {
+                    Some((address, checked)) if address == sequence.address() => checked,
+                    _ => 0,
+                },
+            ),
+            a => (std::slice::from_ref(a), 0),
+        };
+        let len = joined.len();
+        if joined
+            .iter()
+            .skip(checked)
+            .any(|expr| Self::can_be_collapsed(expr) || Self::expression_contains_super_call(expr))
             || matches!(result.last(), Some(Statement::VariableDeclaration(_)))
         {
             ctx.notice_change();
@@ -573,6 +592,9 @@ impl<'a> PeepholeOptimizations {
             ctx.state.record_settled_ast_change();
         }
         target.replace_with(|next| Self::join_sequence(span, a, next, ctx));
+        if let Expression::SequenceExpression(sequence) = target {
+            ctx.state.joined_sequence = Some((sequence.address(), len));
+        }
     }
 
     /// Whether [`Self::collapse_trailing_assignment`] could apply to a part of the expression.

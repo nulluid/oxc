@@ -478,3 +478,77 @@ fn revisit_closures_that_read_an_inlined_property() {
         "const config = { name: NaN }, show = () => { use(config.name), use(config.name, !1); }; show(), show();",
     );
 }
+
+/// Joining a statement to the ones before it asks for another pass when the sequence holds an
+/// assignment to a local or a `super()` call, wherever in the run that is.
+#[test]
+fn joined_statements_request_another_pass() {
+    let options = CompressOptions::smallest();
+    for (source, expected, iterations) in [
+        (
+            "export function f(a) { a.b = 1; a.c = 2; a.d = 3; a.e = 4 }",
+            "export function f(a) { a.b = 1, a.c = 2, a.d = 3, a.e = 4 }",
+            0,
+        ),
+        (
+            "export function f(a) { a.b = 1, a.c = 2; a.d = 3; a.e = 4 }",
+            "export function f(a) { a.b = 1, a.c = 2, a.d = 3, a.e = 4 }",
+            0,
+        ),
+        (
+            "export function f(a, x) { a.b = (x++, 1); a.c = 2; a.d = 3 }",
+            "export function f(a, x) { a.b = (x++, 1), a.c = 2, a.d = 3 }",
+            0,
+        ),
+        (
+            "export function f(a, x) { x = a.p; a.b = 1; a.c = 2; a.d = 3; return x }",
+            "export function f(a, x) { return x = a.p, a.b = 1, a.c = 2, a.d = 3, x }",
+            1,
+        ),
+        (
+            "export function f(a, x) { a.b = 1; x = a.p; a.c = 2; a.d = 3; return x }",
+            "export function f(a, x) { return a.b = 1, x = a.p, a.c = 2, a.d = 3, x }",
+            1,
+        ),
+        // The first statement is a sequence already.
+        (
+            "export function f(a, x) { x = a.p, a.b = 1; a.c = 2; a.d = 3; return x }",
+            "export function f(a, x) { return x = a.p, a.b = 1, a.c = 2, a.d = 3, x }",
+            1,
+        ),
+        (
+            "export function f(a, x) { a.b = 1, x++; a.c = 2; a.d = 3 }",
+            "export function f(a, x) { a.b = 1, x++, a.c = 2, a.d = 3 }",
+            1,
+        ),
+        // A second run in the same list starts from a sequence that no join looked at.
+        (
+            "export function f(a, x) { a.b = 1; a.c = 2; a.d = 3; a.e = 4; try { a.g() } catch {} x = a.p, a.q = 1; a.r = 2; a.s = 3; return x }",
+            "export function f(a, x) { a.b = 1, a.c = 2, a.d = 3, a.e = 4; try { a.g(); } catch {} return x = a.p, a.q = 1, a.r = 2, a.s = 3, x; }",
+            1,
+        ),
+        // A statement list inside the run joins its own statements.
+        (
+            "export function f(a, x) { x = a.p; if (a.d) { a.e = 3; a.g = 5; a.h = 6 } a.f = 4; a.i = 7; return x }",
+            "export function f(a, x) { return x = a.p, a.d && (a.e = 3, a.g = 5, a.h = 6), a.f = 4, a.i = 7, x }",
+            1,
+        ),
+        (
+            "export class C extends B { constructor(a) { super(); a.b = 1; a.c = 2; a.d = 3 } }",
+            "export class C extends B { constructor(a) { super(), a.b = 1, a.c = 2, a.d = 3 } }",
+            1,
+        ),
+        (
+            "export class C extends B { constructor(a) { a.b = 1; super(); a.c = 2; a.d = 3 } }",
+            "export class C extends B { constructor(a) { a.b = 1, super(), a.c = 2, a.d = 3 } }",
+            1,
+        ),
+        (
+            "export class C extends B { constructor(a) { a.b = 1; a.c = 2; a.d = 3; super() } }",
+            "export class C extends B { constructor(a) { a.b = 1, a.c = 2, a.d = 3, super() } }",
+            0,
+        ),
+    ] {
+        test_options_with_iterations(source, expected, iterations, &options);
+    }
+}
