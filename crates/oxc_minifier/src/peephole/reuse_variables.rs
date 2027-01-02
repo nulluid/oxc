@@ -351,6 +351,15 @@ impl<'a> VisitJs<'a> for MergePlanner<'a, '_> {
             walk_js::walk_arrow_function_expression(this, arrow);
         });
     }
+
+    fn visit_class(&mut self, class: &Class<'a>) {
+        if self.filter.has_inner(class.scope_id()) {
+            walk_js::walk_class(self, class);
+        } else {
+            // Only the decorators are outside the scope of the class.
+            self.visit_decorators(&class.decorators);
+        }
+    }
 }
 
 impl MergePlan {
@@ -1238,6 +1247,16 @@ impl<'a> VisitJsMut<'a> for VariableMerger<'a, '_> {
         walk_js_mut::walk_arrow_function_expression(self, arrow);
         if let Some(body) = arrow.body.as_function_body_mut() {
             self.declare_hosts(scope_id, body);
+        }
+    }
+
+    fn visit_class(&mut self, class: &mut Class<'a>) {
+        // A variable that a class uses outside its functions is never reused.
+        if self.filter.has_inner(class.scope_id()) {
+            walk_js_mut::walk_class(self, class);
+        } else {
+            // Only the decorators are outside the scope of the class.
+            self.visit_decorators(&mut class.decorators);
         }
     }
 

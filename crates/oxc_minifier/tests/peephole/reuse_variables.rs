@@ -119,6 +119,30 @@ fn keep_captured_variables() {
 }
 
 #[test]
+fn classes() {
+    // The functions of a class are found, also when the class is in another one.
+    test_smallest(
+        "export class A { m(a) { let b = g(a); return [b, b] } static s = class { n(a) { let b = g(a); return [b, b] } } }",
+        "export class A { m(a) { return a = g(a), [a, a] } static s = class { n(a) { return a = g(a), [a, a] } } }",
+    );
+    // A class next to it has nothing to look at.
+    test_smallest(
+        "export function f() { return [class { m(a) { let b = g(a); return [b, b] } }, class { n() {} }] }",
+        "export function f() { return [class { m(a) { return a = g(a), [a, a] } }, class { n() {} }] }",
+    );
+    // A decorator is outside the class, and a function in it is found.
+    test_smallest(
+        "export @((a) => { let b = g(a); return [b, b] }) class A { n() {} }",
+        "export @((a) => (a = g(a), [a, a])) class A { n() {} }",
+    );
+    // A key is evaluated in the function around the class.
+    test_smallest(
+        "export function f(a) { let b = g(a); use(b, b); let c = h(); use(c, c); return class { [c]() {} } }",
+        "export function f(a) { a = g(a), use(a, a); let c = h(); return use(c, c), class { [c]() {} } }",
+    );
+}
+
+#[test]
 fn loops() {
     // `a` is needed again in the next iteration.
     test_same_smallest("export function f(a) { for (; x();) { let b = g(a); use(b, b) } }");
