@@ -225,3 +225,84 @@ pub fn skip_settled_body<'a>(body: &mut FunctionBody<'a>, ctx: &mut TraverseCtx<
     ctx.state.revisit.skipped = Some(body.statements.take_in(ctx));
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use oxc_allocator::Allocator;
+    use oxc_ast::ast::Program;
+    use oxc_parser::Source;
+    use oxc_semantic::{Scoping, SemanticBuilder};
+    use oxc_span::SourceType;
+    use oxc_str::Ident;
+    use oxc_syntax::reference::ReferenceFlags;
+
+    use crate::{
+        CompressOptions, ReusableTraverseCtx, compression_pass,
+        peephole::{Normalize, NormalizeOptions},
+        state::{CompressionMode, MinifierState},
+    };
+
+    fn parse<'a>(source_text: &'a str, allocator: &'a Allocator) -> (Program<'a>, Scoping) {
+        let program = Source::from_str(source_text, SourceType::mjs(), allocator).parse().program;
+        let scoping = SemanticBuilder::new().build(&program).semantic.into_scoping();
+        (program, scoping)
+    }
+
+    /// The number of functions that `reuse_variables` analyzes again after the first pass, if the
+    /// second one changes nothing.
+    fn functions_to_analyze_again(source_text: &str) -> usize {
+        let allocator = Allocator::default();
+        let (mut program, scoping) = parse(source_text, &allocator);
+        let options = CompressOptions::smallest();
+        let state =
+            MinifierState::new(&program, options, CompressionMode::Full, &scoping, &allocator);
+        let mut ctx = ReusableTraverseCtx::new(state, scoping, &allocator);
+        let options = NormalizeOptions {
+            convert_while_to_fors: true,
+            convert_const_to_let: true,
+            remove_unnecessary_use_strict: true,
+        };
+        Normalize::new(options).build(&mut program, &mut ctx);
+        compression_pass::finish_normalize_pass(&program, ctx.get_mut());
+        let outcome = compression_pass::run_peephole_pass(&mut program, &mut ctx, true);
+        assert!(outcome.removed_variables, "{source_text}");
+        let ctx = ctx.get_mut();
+        // The next pass starts with this.
+        ctx.state.symbols.reset_values();
+        ctx.state.revisit.take_changed_since_reuse(ctx.scoping.scoping(), &ctx.state.symbols).len()
+    }
+
+    #[test]
+    fn analyze_again_after_a_merge_that_can_gain() {
+        let merge = "export function f() { let a = g(); use(a, a); let b = h(); use(b, b) }";
+        assert_eq!(functions_to_analyze_again(merge), 0);
+        // It removes an assignment.
+        let source = "export function k(a) { use(a); let c = g(); a = h(); return [c, c] }";
+        assert_eq!(functions_to_analyze_again(source), 1);
+        // The initializer of `c` is never read.
+        let source = "export function k(a) { let b = g(a); use(b, b); let c = 0; try { c = h() } catch { c = 1 } return [c, c] }";
+        assert_eq!(functions_to_analyze_again(source), 1);
+        // It removes the copy to `x`.
+        let source = "export function k(p) { let b = g(p); let x = b; let a = b; use(x, a); use(x, a); b = h(); return [b, b] }";
+        assert_eq!(functions_to_analyze_again(source), 1);
+        // One analysis doesn't see all variables.
+        let declarations = (0..140).map(|i| format!("let v{i} = g(); use(v{i}, v{i});"));
+        let source = format!("export function k() {{ {} }}", declarations.collect::<String>());
+        assert_eq!(functions_to_analyze_again(&source), 1);
+        assert_eq!(functions_to_analyze_again(&format!("{merge} {source}")), 1);
+    }
+
+    #[test]
+    fn leave_the_program_out() {
+        let allocator = Allocator::default();
+        let (program, scoping) = parse("let a = 1; export function f() { return a }", &allocator);
+        let options = CompressOptions::smallest();
+        let mut state =
+            MinifierState::new(&program, options, CompressionMode::Full, &scoping, &allocator);
+        assert_eq!(state.revisit.take_changed_since_reuse(&scoping, &state.symbols).len(), 1);
+        // `a` loses a reference, and it is a variable of the program.
+        let a = scoping.get_root_binding(Ident::from("a")).unwrap();
+        state.symbols.forget_reference(a, ReferenceFlags::Read);
+        assert_eq!(state.revisit.take_changed_since_reuse(&scoping, &state.symbols).len(), 0);
+    }
+}
