@@ -205,9 +205,9 @@ matching body exit restores it. The scope remains marked for the rest of the
 pass. Before treating a binding as not yet referenced, `has_seen_reference`
 also checks for references owned by already skipped scopes. This relies on the
 same reference-ownership invariant as function liveness. Private names have no
-symbol IDs, so in programs with private uses we still visit bodies inside a
-class to collect those uses. Any new cross-function fact needs equivalent
-invalidation or bookkeeping.
+symbol IDs, so we still visit bodies inside a class that declares private
+members, or that is nested in one, to collect their uses. No other body can use
+them. Any new cross-function fact needs equivalent invalidation or bookkeeping.
 
 ### Facts may only over-approximate within a pass
 

@@ -214,8 +214,7 @@ pub fn skip_settled_body<'a>(body: &mut FunctionBody<'a>, ctx: &mut TraverseCtx<
         || scope.index() >= revisit.visited.capacity()
         || revisit.visited.has_bit(scope.index())
         || ctx.is_tree_shake_only()
-        || (ctx.state.private_member_usage.has_private_uses
-            && !ctx.state.private_member_usage.is_at_root())
+        || ctx.state.private_member_usage.is_in_declaring_class()
     {
         return false;
     }

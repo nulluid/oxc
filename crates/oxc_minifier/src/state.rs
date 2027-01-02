@@ -312,15 +312,15 @@ impl<'a> MinifierState<'a> {
     }
 }
 
-/// Private member names used in each currently enclosing class.
+/// Private member names used in each currently enclosing class, and whether that class or one
+/// around it declares private members.
 pub struct PrivateMemberUsageStack<'a> {
-    stack: NonEmptyStack<IdentHashSet<'a>>,
-    pub(crate) has_private_uses: bool,
+    stack: NonEmptyStack<(IdentHashSet<'a>, bool)>,
 }
 
 impl<'a> PrivateMemberUsageStack<'a> {
     pub fn new() -> Self {
-        Self { stack: NonEmptyStack::new(IdentHashSet::default()), has_private_uses: false }
+        Self { stack: NonEmptyStack::new((IdentHashSet::default(), false)) }
     }
 
     /// Whether all class scopes have been exited.
@@ -328,25 +328,30 @@ impl<'a> PrivateMemberUsageStack<'a> {
         self.stack.is_exhausted()
     }
 
-    pub fn enter_class(&mut self) {
-        self.stack.push(IdentHashSet::default());
+    /// Whether a private name used here can refer to a member of an enclosing class.
+    pub fn is_in_declaring_class(&self) -> bool {
+        self.stack.last().1
+    }
+
+    pub fn enter_class(&mut self, declares_private_members: bool) {
+        let declares = declares_private_members || self.is_in_declaring_class();
+        self.stack.push((IdentHashSet::default(), declares));
     }
 
     /// Exit a class and propagate uses of names declared by an outer class.
     pub fn exit_class(&mut self, declared_private_members: impl Iterator<Item = Ident<'a>>) {
-        let mut used_private_members = self.stack.pop();
+        let (mut used_private_members, _) = self.stack.pop();
         declared_private_members.for_each(|name| {
             used_private_members.remove(&name);
         });
-        self.stack.last_mut().extend(used_private_members);
+        self.stack.last_mut().0.extend(used_private_members);
     }
 
     pub fn record_use(&mut self, name: Ident<'a>) {
-        self.has_private_uses = true;
-        self.stack.last_mut().insert(name);
+        self.stack.last_mut().0.insert(name);
     }
 
     pub fn is_used(&self, name: &Ident<'a>) -> bool {
-        self.stack.last().contains(name)
+        self.stack.last().0.contains(name)
     }
 }

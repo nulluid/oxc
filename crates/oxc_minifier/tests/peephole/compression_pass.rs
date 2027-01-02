@@ -173,6 +173,23 @@ fn settled_bodies_preserve_outer_uses() {
         2,
         &CompressOptions::smallest(),
     );
+    // The inner class declares no private members, but uses one of the outer class.
+    test_options_with_iterations(
+        "export class Outer {
+            #value;
+            make() { return class { read(obj) { return obj.#value } } }
+        }
+        export class Plain { get(obj) { return obj.value } }
+        export function init() { var ab = new ArrayBuffer(1); var dv = new DataView(ab); use(dv) }",
+        "export class Outer {
+            #value;
+            make() { return class { read(obj) { return obj.#value } } }
+        }
+        export class Plain { get(obj) { return obj.value } }
+        export function init() { var dv = /* @__PURE__ */ new DataView(/* @__PURE__ */ new ArrayBuffer(1)); use(dv) }",
+        2,
+        &CompressOptions::smallest(),
+    );
 }
 
 #[test]
@@ -184,6 +201,21 @@ fn changed_callee_revisits_unchanged_callers() {
         use(second, third, second, third, true)",
         "function second() {}
         export function first() {}
+        function third() {}
+        use(second, third, second, third, !0)",
+        4,
+        &CompressOptions::smallest(),
+    );
+    // `first` is skipped until `second` changes, in a class that declares no private members.
+    test_options_with_iterations(
+        "export class Private { #value; read(obj) { return obj.#value } }
+        function second() { return third() }
+        export class Plain { first() { return second() } }
+        function third() {}
+        use(second, third, second, third, true)",
+        "export class Private { #value; read(obj) { return obj.#value } }
+        function second() {}
+        export class Plain { first() {} }
         function third() {}
         use(second, third, second, third, !0)",
         4,

@@ -955,11 +955,12 @@ impl<'a> Traverse<'a> for PeepholeOptimizations {
         Self::convert_to_dotted_properties(expr, ctx);
     }
 
-    fn enter_class_body(&mut self, _body: &mut ClassBody<'a>, ctx: &mut TraverseCtx<'a>) {
+    fn enter_class_body(&mut self, body: &mut ClassBody<'a>, ctx: &mut TraverseCtx<'a>) {
         if ctx.is_tree_shake_only() {
             return;
         }
-        ctx.state.private_member_usage.enter_class();
+        let declares_private_members = Self::declared_private_member_names(body).next().is_some();
+        ctx.state.private_member_usage.enter_class(declares_private_members);
     }
 
     fn exit_class_body(&mut self, body: &mut ClassBody<'a>, ctx: &mut TraverseCtx<'a>) {
