@@ -37,7 +37,7 @@ use oxc_ast_visit::{VisitJs, VisitJsMut, walk_js, walk_js_mut};
 use oxc_compat::ESFeature;
 use oxc_ecmascript::IsSimpleParameterList;
 use oxc_index::IndexVec;
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, SPAN};
 use oxc_str::{Ident, IdentHashSet};
 use oxc_syntax::{
     reference::ReferenceId,
@@ -1181,8 +1181,9 @@ impl<'a> VariableMerger<'a, '_> {
         let hosts = hosts[start..end].iter();
         let span = body.span;
         let declarators = hosts.map(|&(_, symbol_id)| {
+            // A source map would take the original name of the variable from a span with text.
             let id = BindingPattern::new_binding_identifier_with_symbol_id(
-                span,
+                SPAN,
                 self.ctx.symbol_name(symbol_id),
                 symbol_id,
                 self.ctx,

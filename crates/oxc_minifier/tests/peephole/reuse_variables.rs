@@ -477,6 +477,13 @@ fn source_map_names() {
         ),
         ["second"]
     );
+    // The declaration of a variable in front of both uses has no name in the source.
+    assert_eq!(
+        names(
+            "export function f() { if (x) { let a = g(); use(a, a) } else { let b = h(); use(b, b) } }"
+        ),
+        ["b"]
+    );
     // The assignment to `v` that a spliced call leaves has no other name.
     assert_eq!(
         names(
