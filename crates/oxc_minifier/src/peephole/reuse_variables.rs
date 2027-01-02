@@ -31,7 +31,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use oxc_allocator::{ArenaVec, GetAllocator, TakeIn};
+use oxc_allocator::{ArenaVec, BitSet, GetAllocator, TakeIn};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{VisitJs, VisitJsMut, walk_js, walk_js_mut};
 use oxc_compat::ESFeature;
@@ -127,7 +127,11 @@ pub fn reuse_variables<'a>(program: &mut Program<'a>, ctx: &mut TraverseCtx<'a>)
     let scope_id = ctx.current_scope_id();
     let filter =
         FunctionFilter::new(plan.functions.iter().copied(), ctx.scoping(), ctx.allocator());
-    let mut merger = VariableMerger { plan: &plan, filter, ctx };
+    let mut changed = BitSet::new_in(ctx.scoping().symbols_len(), ctx.allocator());
+    for symbol_id in plan.hosts.keys().chain(&plan.renamed) {
+        changed.set_bit(symbol_id.index());
+    }
+    let mut merger = VariableMerger { plan: &plan, changed, filter, ctx };
     for &index in &plan.statements {
         merger.visit_statement(&mut program.body[index]);
     }
@@ -1140,6 +1144,8 @@ impl<'a> VisitJs<'a> for MentionedVariables<'a, '_, '_> {
 /// Rewrites merged variables to their host.
 struct VariableMerger<'a, 'b> {
     plan: &'b MergePlan,
+    /// The symbols in `plan.hosts` and `plan.renamed`. Most identifiers are not among them.
+    changed: BitSet<'a>,
     filter: FunctionFilter<'a>,
     ctx: &'b mut TraverseCtx<'a>,
 }
@@ -1364,6 +1370,9 @@ impl<'a> VisitJsMut<'a> for VariableMerger<'a, '_> {
 
     fn visit_identifier_reference(&mut self, ident: &mut IdentifierReference<'a>) {
         let Some(symbol_id) = self.resolve(ident) else { return };
+        if !self.changed.has_bit(symbol_id.index()) {
+            return;
+        }
         match self.plan.hosts.get(&symbol_id) {
             Some(&host) if host != symbol_id => {
                 let name = self.ctx.symbol_name(host);
