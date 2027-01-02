@@ -127,7 +127,10 @@ pub fn reuse_variables<'a>(program: &mut Program<'a>, ctx: &mut TraverseCtx<'a>)
     let scope_id = ctx.current_scope_id();
     let filter =
         FunctionFilter::new(plan.functions.iter().copied(), ctx.scoping(), ctx.allocator());
-    VariableMerger { plan: &plan, filter, ctx }.visit_program(program);
+    let mut merger = VariableMerger { plan: &plan, filter, ctx };
+    for &index in &plan.statements {
+        merger.visit_statement(&mut program.body[index]);
+    }
     ctx.set_current_scope_id(scope_id);
     for &scope_id in &plan.functions {
         ctx.state.revisit.revisit(scope_id);
@@ -145,6 +148,8 @@ struct MergePlan {
     hosts: FxHashMap<SymbolId, SymbolId>,
     /// The functions that change.
     functions: Vec<ScopeId>,
+    /// The statements of the program that contain them, by index and in order.
+    statements: Vec<usize>,
     /// The functions that declare hosts at their start, once for each host.
     declared_at_start: Vec<(ScopeId, SymbolId)>,
     /// The targets of assignments whose value is never read.
@@ -338,6 +343,16 @@ impl<'a> MergePlanner<'a, '_> {
 }
 
 impl<'a> VisitJs<'a> for MergePlanner<'a, '_> {
+    fn visit_program(&mut self, program: &Program<'a>) {
+        for (index, statement) in program.body.iter().enumerate() {
+            let planned = self.plan.functions.len();
+            self.visit_statement(statement);
+            if self.plan.functions.len() > planned {
+                self.plan.statements.push(index);
+            }
+        }
+    }
+
     fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
         let scope_id = function.scope_id();
         self.visit_function_with(scope_id, &function.params, function.body.as_deref(), |this| {

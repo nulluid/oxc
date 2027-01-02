@@ -6,7 +6,8 @@ use oxc_span::SourceType;
 
 use crate::{
     CompressOptions, CompressOptionsUnused, Compressor, test_options_source_type,
-    test_same_options, test_same_options_source_type, test_same_smallest, test_smallest,
+    test_options_with_iterations, test_same_options, test_same_options_source_type,
+    test_same_smallest, test_smallest,
 };
 
 #[test]
@@ -38,6 +39,15 @@ fn reuse_locals() {
     test_smallest(
         "export function f() { let a = g(); use(a, a); let b = h(); use(b, b) }",
         "export function f() { let a = g(); use(a, a), a = h(), use(a, a) }",
+    );
+    // Every statement of the program that holds such a function is rewritten in the same pass.
+    test_options_with_iterations(
+        "export function f() { let a = g(); use(a, a); let b = h(); use(b, b) }
+        export let k = () => { let a = g(); use(a, a); let b = h(); use(b, b) };",
+        "export function f() { let a = g(); use(a, a), a = h(), use(a, a) }
+        export let k = () => { let a = g(); use(a, a), a = h(), use(a, a) };",
+        2,
+        &CompressOptions::smallest(),
     );
     // The first one is not in scope for the second, so they are declared in front of both.
     test_smallest(
