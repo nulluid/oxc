@@ -1123,7 +1123,7 @@ impl<'a> VariableMerger<'a, '_> {
     ) -> Option<Expression<'a>> {
         let init = declarator.init.take();
         let BindingPattern::BindingIdentifier(id) = &declarator.id else { unreachable!() };
-        let symbol_id = id.symbol_id();
+        let (symbol_id, name_span) = (id.symbol_id(), id.span);
         let host = self.plan.hosts[&symbol_id];
         self.ctx.set_current_scope_id(self.ctx.scoping().symbol_scope_id(symbol_id));
         if host == symbol_id {
@@ -1137,7 +1137,7 @@ impl<'a> VariableMerger<'a, '_> {
             return None;
         }
         let name = self.ctx.symbol_name(host);
-        Some(self.ctx.new_binding_assignment(declarator.span, name, host, init))
+        Some(self.ctx.new_binding_assignment(declarator.span, name_span, name, host, init))
     }
 
     fn resolve(&self, ident: &IdentifierReference<'a>) -> Option<SymbolId> {

@@ -240,14 +240,20 @@ impl<'a> PeepholeOptimizations {
         } else {
             let name = ctx.promote_iife_binding(id);
             let value = argument.to_expression_mut().take_in(ctx);
-            (name, None, Some(ctx.new_binding_assignment(id.span, name, symbol_id, value)))
+            (name, None, Some(ctx.new_binding_assignment(id.span, id.span, name, symbol_id, value)))
         };
         let mut effects = ArenaVec::new_in(ctx);
         for local in &mut *body.locals {
             let BindingPattern::BindingIdentifier(id) = &mut local.id else { unreachable!() };
             id.name = ctx.promote_iife_binding(id);
             if let Some(init) = local.init.take() {
-                effects.push(ctx.new_binding_assignment(id.span, id.name, id.symbol_id(), init));
+                effects.push(ctx.new_binding_assignment(
+                    id.span,
+                    id.span,
+                    id.name,
+                    id.symbol_id(),
+                    init,
+                ));
             }
         }
         if let Some(effect) = body.effect {
@@ -728,7 +734,7 @@ impl<'a> PeepholeOptimizations {
             return None;
         }
         // The body would assign the result to a variable of its own.
-        if let ResultUse::Assigned(name, _) = result
+        if let ResultUse::Assigned(_, name, _) = result
             && let Some(local) = ctx.scoping().get_binding(scope_id, name)
         {
             if ctx.options().keep_names.any() {

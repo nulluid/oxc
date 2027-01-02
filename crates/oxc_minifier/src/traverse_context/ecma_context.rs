@@ -652,18 +652,20 @@ impl<'a> TraverseCtx<'a, MinifierState<'a>> {
         name
     }
 
-    /// Build `name = value` with a fresh write reference to `symbol_id`.
+    /// Build `name = value` with a fresh write reference to `symbol_id`. A source map takes the
+    /// original name of the variable from `name_span`.
     #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn new_binding_assignment(
         &mut self,
         span: Span,
+        name_span: Span,
         name: Ident<'a>,
         symbol_id: SymbolId,
         value: Expression<'a>,
     ) -> Expression<'a> {
         let reference_id = self.create_reference(name, Some(symbol_id), ReferenceFlags::Write);
         let target = AssignmentTarget::new_assignment_target_identifier_with_reference_id(
-            span,
+            name_span,
             name,
             reference_id,
             self,

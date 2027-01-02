@@ -1,9 +1,12 @@
+use oxc_allocator::Allocator;
+use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_compat::EngineTargets;
+use oxc_parser::Source;
 use oxc_span::SourceType;
 
 use crate::{
-    CompressOptions, CompressOptionsUnused, test_options_source_type, test_same_options,
-    test_same_options_source_type, test_same_smallest, test_smallest,
+    CompressOptions, CompressOptionsUnused, Compressor, test_options_source_type,
+    test_same_options, test_same_options_source_type, test_same_smallest, test_smallest,
 };
 
 #[test]
@@ -453,5 +456,32 @@ fn keep_comments() {
             let keep = h();
             return a = g(a), use(a, a), () => keep;
         }",
+    );
+}
+
+#[test]
+fn source_map_names() {
+    fn names(source: &str) -> Vec<String> {
+        let allocator = Allocator::default();
+        let mut program = Source::from_str(source, SourceType::mjs(), &allocator).parse().program;
+        Compressor::new(&allocator).build(&mut program, CompressOptions::smallest());
+        let options =
+            CodegenOptions { source_map_path: Some("test.js".into()), ..CodegenOptions::minify() };
+        let result = Codegen::new().with_options(options).build(&program);
+        result.map.unwrap().get_names().map(ToString::to_string).collect()
+    }
+    // The assignment that was `var second = a.c` has the name `second`.
+    assert_eq!(
+        names(
+            "export function f(a) { var first = a.b; use(first); var second = a.c; use(second, second) }"
+        ),
+        ["second"]
+    );
+    // The assignment to `v` that a spliced call leaves has no other name.
+    assert_eq!(
+        names(
+            "export function f() { var v = (x => { for (let y of x) g(y); return x.length })(h()); g(v, v) }"
+        ),
+        ["x"]
     );
 }

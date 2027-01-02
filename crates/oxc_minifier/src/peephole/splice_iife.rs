@@ -27,7 +27,8 @@ use super::PeepholeOptimizations;
 pub enum ResultUse<'a> {
     Discarded,
     Returned,
-    Assigned(Ident<'a>, SymbolId),
+    /// The span is where the source names the variable.
+    Assigned(Span, Ident<'a>, SymbolId),
 }
 
 impl<'a> ResultUse<'a> {
@@ -36,8 +37,9 @@ impl<'a> ResultUse<'a> {
         match self {
             Self::Discarded => Statement::new_expression_statement(span, value, ctx),
             Self::Returned => Statement::new_return_statement(span, Some(value), ctx),
-            Self::Assigned(name, symbol_id) => {
-                let assignment = ctx.new_binding_assignment(span, name, symbol_id, value);
+            Self::Assigned(name_span, name, symbol_id) => {
+                let assignment =
+                    ctx.new_binding_assignment(span, name_span, name, symbol_id, value);
                 Statement::new_expression_statement(span, assignment, ctx)
             }
         }
@@ -88,7 +90,7 @@ impl<'a> PeepholeOptimizations {
             let mut spliced = ArenaVec::new_in(ctx);
             let position = declaration.declarations.iter_mut().position(|declarator| {
                 let BindingPattern::BindingIdentifier(id) = &declarator.id else { return false };
-                let result = ResultUse::Assigned(id.name, id.symbol_id());
+                let result = ResultUse::Assigned(id.span, id.name, id.symbol_id());
                 let Some(init) = &mut declarator.init else { return false };
                 if !Self::splice_iifes(init, result, &mut spliced, ctx) {
                     return false;
@@ -217,7 +219,11 @@ impl<'a> PeepholeOptimizations {
             return None;
         };
         let symbol_id = ctx.scoping().get_reference(target.reference_id()).symbol_id()?;
-        assignment.operator.is_assign().then_some(ResultUse::Assigned(target.name, symbol_id))
+        assignment.operator.is_assign().then_some(ResultUse::Assigned(
+            target.span,
+            target.name,
+            symbol_id,
+        ))
     }
 
     /// Splice a part of an expression that becomes the body of an `if` statement.
